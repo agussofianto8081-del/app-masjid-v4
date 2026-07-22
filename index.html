@@ -1,0 +1,122 @@
+/**
+ * BACKEND API - SISTEM KEUANGAN MASJID
+ * Deploy ini sebagai "Web App" (Access: Anyone)
+ */
+
+const SHEET_NAME = "Transactions";
+
+// Handle HTTP GET (Ambil Data)
+function doGet(e) {
+  const data = getAllData();
+  return ContentService.createTextOutput(JSON.stringify(data))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// Handle HTTP POST (Simpan/Update/Hapus Data)
+function doPost(e) {
+  try {
+    const payload = JSON.parse(e.postData.contents);
+    let result;
+    
+    if (payload.action === 'create' || payload.action === 'update') {
+      result = saveTransaction(payload);
+    } else if (payload.action === 'delete') {
+      result = deleteTransaction(payload.id);
+    }
+    
+    return ContentService.createTextOutput(JSON.stringify(result))
+      .setMimeType(ContentService.MimeType.JSON);
+      
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({ success: false, message: error.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+// 1. SETUP DATABASE (Jalankan sekali manual dari editor GAS)
+function setupDatabase() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_NAME);
+  
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_NAME);
+    const headers = ["ID", "Jenis", "Kategori", "Nominal", "Tanggal", "Keterangan", "Timestamp"];
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#d1e7dd");
+    sheet.setFrozenRows(1);
+  }
+  return "Database Setup Success";
+}
+
+// 2. GET ALL DATA
+function getAllData() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_NAME);
+  
+  if (!sheet) return { transactions: [] };
+  
+  const data = sheet.getDataRange().getValues();
+  if (data.length <= 1) return { transactions: [] };
+  
+  const headers = data[0];
+  const rows = data.slice(1);
+  
+  const transactions = rows.map(row => {
+    let obj = {};
+    headers.forEach((header, index) => {
+      if (header === "Tanggal" && row[index] instanceof Date) {
+        obj[header] = Utilities.formatDate(row[index], Session.getScriptTimeZone(), "yyyy-MM-dd");
+      } else {
+        obj[header] = row[index];
+      }
+    });
+    return obj;
+  });
+  
+  transactions.sort((a, b) => new Date(b.Tanggal) - new Date(a.Tanggal));
+  return { transactions: transactions };
+}
+
+// 3. SAVE DATA
+function saveTransaction(payload) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_NAME);
+  
+  if (payload.action === 'create') {
+    const newId = "TRX-" + new Date().getTime();
+    sheet.appendRow([
+      newId, payload.data.Jenis, payload.data.Kategori, 
+      payload.data.Nominal, payload.data.Tanggal, 
+      payload.data.Keterangan, new Date()
+    ]);
+  } else if (payload.action === 'update') {
+    const data = sheet.getDataRange().getValues();
+    for (let i = 1; i < data.length; i++) {
+      if (data[i][0] === payload.id) {
+        const rowIndex = i + 1;
+        sheet.getRange(rowIndex, 2).setValue(payload.data.Jenis);
+        sheet.getRange(rowIndex, 3).setValue(payload.data.Kategori);
+        sheet.getRange(rowIndex, 4).setValue(payload.data.Nominal);
+        sheet.getRange(rowIndex, 5).setValue(payload.data.Tanggal);
+        sheet.getRange(rowIndex, 6).setValue(payload.data.Keterangan);
+        break;
+      }
+    }
+  }
+  return { success: true, message: "Data berhasil disimpan" };
+}
+
+// 4. DELETE DATA
+function deleteTransaction(id) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_NAME);
+  const data = sheet.getDataRange().getValues();
+  
+  for (let i = 1; i < data.length; i++) {
+    if (data[i][0] === id) {
+      sheet.deleteRow(i + 1);
+      return { success: true, message: "Data berhasil dihapus" };
+    }
+  }
+  return { success: false, message: "Data tidak ditemukan" };
+}
